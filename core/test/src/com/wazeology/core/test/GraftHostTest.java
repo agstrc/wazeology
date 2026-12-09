@@ -53,7 +53,14 @@ public final class GraftHostTest {
         require(Graft.hasEntry(pristine, Pins.ICON_PATH), "icon target " + Pins.ICON_PATH + " exists");
         require(Graft.hasEntry(pristine, "res/xml/splits0.xml"), "split descriptor exists");
         byte[] pristineArsc = Graft.readEntry(pristine, Pins.ARSC_ENTRY);
-        byte[] untouchedSample = Graft.readEntry(pristine, dexes.get(3)); // classes4.dex
+        String untouched = null;
+        for (String d : dexes) {
+            if (!Arrays.asList(Pins.HOOK_DEXES).contains(d)) {
+                untouched = d;
+                break;
+            }
+        }
+        byte[] untouchedSample = Graft.readEntry(pristine, untouched);
 
         // 2. Graft with the same PatchSet the app builds from the same assets.
         Graft.PatchSet ps = new Graft.PatchSet().replaceEntry(Pins.MANIFEST_ENTRY, manifestBin);
@@ -75,7 +82,7 @@ public final class GraftHostTest {
         }
         eq(payload, Graft.readEntry(grafted, Pins.PAYLOAD_DEX), "payload dex content");
         eq(icon, Graft.readEntry(grafted, Pins.ICON_PATH), "icon bytes overwritten");
-        eq(untouchedSample, Graft.readEntry(grafted, dexes.get(3)), "untouched dex passthrough");
+        eq(untouchedSample, Graft.readEntry(grafted, untouched), untouched + " passthrough");
         require(!Graft.hasEntry(grafted, "META-INF/MANIFEST.MF"), "stale META-INF dropped");
 
         // 3. Sign the graft with the embedded key (apksig, the same call the app makes), plus one

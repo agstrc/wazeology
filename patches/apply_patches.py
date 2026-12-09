@@ -8,29 +8,33 @@ method and guarded by a unique marker, so re-running is a no-op. Because the too
 and the APK version are pinned, the decompiled smali is deterministic and these anchors are stable.
 
 The hooks feed com.waze.debug.InstructionReporter, which forwards to com.waze.wazeology.ClusterBridge:
-  onCurrentInstructionChanged(I)            -> resolve Instruction$Type.name() -> setManeuver(code,name)
-  onCurrentInstructionDistanceChanged(..)   -> read distance fields            -> onDistance(m,text,unit)
-  onExitNumberChanged(I)                    -> onExitNumber(exit)
-  onNavigationStateChanged(ZI)              -> onNavState(navigating)
+  onCurrentInstructionChangedJNI(I)         -> resolve Instruction$Type.name() -> setManeuver(code,name)
+  onCurrentInstructionDistanceChangedJNI([B) -> the parsed DistanceUpdate       -> onDistance(m,text,unit)
+  onExitNumberChangedJNI(I)                 -> onExitNumber(exit)
+  onNavigationStateChangedJNI(ZI)           -> onNavState(navigating)
+The *JNI methods are the native layer's entry points, so their names survive obfuscation (since 5.29 they
+live in NavigationTurnGuidanceNativeManagerBase and NavigationSessionEtaNativeManagerBase).
 Plus a startup hook in the main launcher activity that brings the motorcycle link up whenever Waze opens:
-  FreeMapAppActivity.onCreate(Bundle)       -> init() -> auto-reconnect to the saved bonded motorcycle
+  LaunchActivity.onCreate(Bundle)           -> init() -> auto-reconnect to the saved bonded motorcycle
 """
 import os
 import re
 import sys
 
-NAV_SMALI = "smali_classes7/com/waze/navigate/NavigationInfoNativeManager.smali"
-APP_SMALI = "smali_classes7/com/waze/FreeMapAppActivity.smali"
+NAV_SMALI = "smali_classes4/com/waze/navigate/NavigationTurnGuidanceNativeManagerBase.smali"
+ETA_SMALI = "smali_classes4/com/waze/navigate/NavigationSessionEtaNativeManagerBase.smali"
+APP_SMALI = "smali_classes5/com/waze/LaunchActivity.smali"
 MANIFEST_REL = "AndroidManifest.xml"
 PATCHES_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Each hook names the smali "file" it patches (relative to the decompiled tree).
 # position: "after_locals" inserts just after the method's .locals/.registers directive;
-#           "before_last_return" inserts just before the method's final return-void.
+#           "before_last_return" inserts just before the method's final return-void;
+#           "after_catch" inserts just after the method's first .catch directive (past its try block).
 HOOKS = [
     {
         "file": NAV_SMALI,
-        "method": "onCurrentInstructionChanged(I)V",
+        "method": "onCurrentInstructionChangedJNI(I)V",
         "position": "after_locals",
         "marker": "Lcom/waze/debug/InstructionReporter;->setManeuver",
         "code": """    # --- wazeology hook: maneuver ---
@@ -49,20 +53,24 @@ HOOKS = [
     },
     {
         "file": NAV_SMALI,
-        "method": "onCurrentInstructionDistanceChanged(Lcom/waze/jni/protos/navigate/DistanceUpdate;)V",
-        "position": "before_last_return",
+        "method": "onCurrentInstructionDistanceChangedJNI([B)V",
+        # Past the try that parses the proto bytes into p1; the catch path returns early with p1 still [B.
+        "position": "after_catch",
         "marker": "Lcom/waze/debug/InstructionReporter;->onDistance",
         "code": """    # --- wazeology hook: distance ---
-    iget v0, p0, Lcom/waze/navigate/NavigationInfoNativeManager;->distanceMeters:I
-    iget-object v1, p0, Lcom/waze/navigate/NavigationInfoNativeManager;->instructionDistance:Ljava/lang/String;
-    iget-object v2, p0, Lcom/waze/navigate/NavigationInfoNativeManager;->distanceUnit:Ljava/lang/String;
+    invoke-virtual {p1}, Lcom/waze/jni/protos/navigate/DistanceUpdate;->getRawMeters()I
+    move-result v0
+    invoke-virtual {p1}, Lcom/waze/jni/protos/navigate/DistanceUpdate;->getValueString()Ljava/lang/String;
+    move-result-object v1
+    invoke-virtual {p1}, Lcom/waze/jni/protos/navigate/DistanceUpdate;->getUnitString()Ljava/lang/String;
+    move-result-object v2
     invoke-static {v0, v1, v2}, Lcom/waze/debug/InstructionReporter;->onDistance(ILjava/lang/String;Ljava/lang/String;)V
     # --- end hook ---
 """,
     },
     {
         "file": NAV_SMALI,
-        "method": "onExitNumberChanged(I)V",
+        "method": "onExitNumberChangedJNI(I)V",
         "position": "after_locals",
         "marker": "Lcom/waze/debug/InstructionReporter;->onExitNumber",
         "code": """    # --- wazeology hook: exit ordinal ---
@@ -71,8 +79,8 @@ HOOKS = [
 """,
     },
     {
-        "file": NAV_SMALI,
-        "method": "onNavigationStateChanged(ZI)V",
+        "file": ETA_SMALI,
+        "method": "onNavigationStateChangedJNI(ZI)V",
         "position": "after_locals",
         "marker": "Lcom/waze/debug/InstructionReporter;->onNavState",
         "code": """    # --- wazeology hook: nav state ---
@@ -130,6 +138,12 @@ def apply_hook(lines, hook):
             raise SystemExit("no return-void in " + hook["method"])
         lines[last:last] = block
         return lines, True
+    elif hook["position"] == "after_catch":
+        for i in range(start, end):
+            if lines[i].strip().startswith(".catch "):
+                lines[i + 1:i + 1] = block
+                return lines, True
+        raise SystemExit("no .catch in " + hook["method"])
     raise SystemExit("bad position " + hook["position"])
 
 

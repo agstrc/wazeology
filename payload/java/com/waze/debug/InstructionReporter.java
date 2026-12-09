@@ -3,7 +3,8 @@ package com.waze.debug;
 import com.waze.wazeology.ClusterBridge;
 
 /**
- * Thin bridge from Waze's injected smali hooks (in NavigationInfoNativeManager) to the Kawasaki cluster.
+ * Thin bridge from Waze's injected smali hooks (in the JNI entry points of
+ * NavigationTurnGuidanceNativeManagerBase and NavigationSessionEtaNativeManagerBase) to the Kawasaki cluster.
  * Each entry point forwards to the process-wide {@link ClusterBridge}, which keeps its own in-app log.
  * All failures are swallowed so instrumentation can never affect Waze.
  */
@@ -23,7 +24,7 @@ public final class InstructionReporter {
         }
     }
 
-    /** onCurrentInstructionChanged hook: raw maneuver code + resolved Instruction$Type name. */
+    /** onCurrentInstructionChangedJNI hook: raw maneuver code + resolved Instruction$Type name. */
     public static void setManeuver(int code, String name) {
         try {
             ClusterBridge.maneuver(code, name);
@@ -39,7 +40,7 @@ public final class InstructionReporter {
         }
     }
 
-    /** onExitNumberChanged hook: roundabout/exit ordinal for the current maneuver. */
+    /** onExitNumberChangedJNI hook: roundabout/exit ordinal for the current maneuver. */
     public static void onExitNumber(int exit) {
         try {
             ClusterBridge.exitNumber(exit);
@@ -47,7 +48,7 @@ public final class InstructionReporter {
         }
     }
 
-    /** onNavigationStateChanged hook: navigating flag (false => clear the cluster). */
+    /** onNavigationStateChangedJNI hook: navigating flag (false => clear the cluster). */
     public static void onNavState(boolean navigating) {
         try {
             ClusterBridge.navState(navigating);
